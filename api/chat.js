@@ -11,7 +11,7 @@ const MODEL_NAME = 'gemini-2.5-flash';
 
 // --- 2. LANGUAGE INSTRUCTIONS (Strictly Roman ABCD Script) ---
 const LANGUAGE_RULES = {
-  auto: "Automatically detect the language of the user's latest message (English, Hinglish, Banglish/Bengali, Gujarati, Marathi, Telugu, Tamil, Kannada, Malayalam, Punjabi, etc.) and reply in THAT SAME language using strictly Roman (A-Z) English letters ONLY. NEVER use native scripts like Devanagari or Bengali.",
+  auto: "IGNORE the language of previous messages completely. Detect the language STRICTLY from the USER'S LATEST MESSAGE ONLY (English, Hinglish, Banglish/Bengali, Gujarati, Marathi, Telugu, Tamil, Kannada, Malayalam, Punjabi) and reply ONLY in THAT SAME language using Roman (A-Z) English letters. NEVER use native scripts.",
   en: "Reply ONLY in polite, clear English.",
   hinglish: "Reply ONLY in natural Hinglish (Hindi written in Roman A-Z English letters, e.g., 'Aapka order 24-48 hours mein dispatch ho jayega'). NEVER use Devanagari script.",
   banglish: "Reply ONLY in natural Bengali written in Roman A-Z English letters (Banglish, e.g., 'Apnar order 24-48 ghontar modhye dispatch hoye jabe'). NEVER use Bengali script.",
@@ -23,6 +23,29 @@ const LANGUAGE_RULES = {
   malayalam: "Reply ONLY in natural Malayalam written in Roman A-Z English letters (Manglish). NEVER use Malayalam script.",
   punjabi: "Reply ONLY in natural Punjabi written in Roman A-Z English letters. NEVER use Gurmukhi script."
 };
+
+// 0ms Roman-Script Regional Language Detector (for Auto mode)
+function detectRomanLangHint(msg) {
+  const m = (msg || '').toLowerCase();
+  const patterns = [
+    { name: 'Banglish (Bengali in Roman A-Z)', re: /\b(amar|amader|apnar|apni|kothay|ache|achhe|kobe|koto|taka|geche|hoyeni|hoyeche|korbo|korben|pabo|diben|bolun|bhalo|ekhono|asheni|asbe|lagbe|hobe|jabe|dorkar|kichu)\b/g },
+    { name: 'Gujlish (Gujarati in Roman A-Z)', re: /\b(maru|maro|tamne|tamaru|kyare|aavse|aavyu|ketla|ketlu|nathi|chhe|che|kem|karvu|malse|haju|sudhi|moklo)\b/g },
+    { name: 'Marathi (in Roman A-Z)', re: /\b(majha|majhi|tumcha|tumhi|kadhi|milnar|yenar|ahe|aahe|kasa|kashi|kiti|karaycha|zala|jhala|nahiye|pathva|sanga)\b/g },
+    { name: 'Tenglish (Telugu in Roman A-Z)', re: /\b(naa|naaku|eppudu|ekkada|vasthundi|vastundi|entha|undi|ledu|cheppandi|kavali|pampandi|ayindi)\b/g },
+    { name: 'Tanglish (Tamil in Roman A-Z)', re: /\b(enna|eppo|enga|varum|evlo|iruku|irukku|illa|illai|sollunga|venum|pannunga|aachu)\b/g },
+    { name: 'Punjabi (in Roman A-Z)', re: /\b(tuhada|kado|kithe|aauga|kinna|kinne|haiga|dasso|chahida|kiddan|tusi)\b/g }
+  ];
+  let best = null;
+  let maxHits = 0;
+  for (const p of patterns) {
+    const hits = (m.match(p.re) || []).length;
+    if (hits > maxHits) {
+      maxHits = hits;
+      best = p.name;
+    }
+  }
+  return best;
+}
 
 // --- 3. FAST WOOCOMMERCE FETCHER (With 4.5s Timeout) ---
 const wooFetch = (endpoint, ck, cs) => {
@@ -65,9 +88,9 @@ const getOrderData = async (msg, userId, ck, cs) => {
       const list = orders.map(o => `#${o.id} (${o.status}, ₹${o.total})`).join('; ');
       return `\n[LIVE USER ORDERS: ${list}]\n`;
     }
-    return `\n[LIVE USER ORDERS: No recent orders found on this account.]\n`;
+    return `\n[LIVE USER ORDERS: No recent orders found on this account. Politely inform them no recent order is visible on this account, AND clearly tell them: if they have placed an order, please share their Order ID here (example: #12345) so you can check it right away. Also append [WHATSAPP_BUTTON].]\n`;
   }
-  return `\n[LIVE ORDER DATA: User is not logged in and gave no Order ID. Politely ask for their Order ID (e.g. #13035).]\n`;
+  return `\n[LIVE ORDER DATA: User is not logged in and gave no Order ID. Politely ask for their Order ID (example: #12345).]\n`;
 };
 
 const getProductData = async (msg, ck, cs) => {
@@ -134,8 +157,9 @@ module.exports = async (req, res) => {
     const lastMessage = cleanContents[cleanContents.length - 1].parts[0].text;
     const prevContext = cleanContents.slice(-3, -1).map(m => m.parts[0].text).join(' ');
 
-    // 0ms Smart Routing
+    // 0ms Smart Routing & Regional Language Hint
     const route = routeQuery(lastMessage, prevContext);
+    const detectedLang = langKey === 'auto' ? detectRomanLangHint(lastMessage) : null;
 
     // Sirf zaroorat par WooCommerce call (Parallel)
     const [orderInfo, productInfo] = await Promise.all([
@@ -151,13 +175,16 @@ module.exports = async (req, res) => {
       "Keep replies SHORT (2-4 crisp lines max), warm, and direct. Use 1-2 relevant emojis (✨, 🩷, 💎).",
       "NEVER mention Email notifications — updates are via WhatsApp and My Account > Orders.",
       `LANGUAGE RULE: ${LANGUAGE_RULES[langKey]}`,
+      detectedLang
+        ? `STRICT OVERRIDE: The user's latest message is in ${detectedLang}. You MUST reply ONLY in ${detectedLang} and ignore earlier Hindi/English turns.`
+        : "",
       "SPECIAL ACTION TAGS (Use exact tags at the end ONLY when applicable):",
       "- Append [WHATSAPP_BUTTON] whenever the knowledge asks for support/WhatsApp, or if you cannot solve the user's issue.",
       "- Append [POLICY_LINK] whenever discussing Return Policy, Unboxing Video rules, or Privacy Policy.",
       "Do NOT repeat the answer in two languages. Give ONE crisp reply.",
       "\n[RELEVANT KNOWLEDGE]\n" + route.knowledgeText,
       userContext + orderInfo + productInfo
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     const payload = JSON.stringify({
       contents: cleanContents,
