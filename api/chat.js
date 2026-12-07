@@ -1,5 +1,5 @@
 /* FILE: api/chat.js
-   PURPOSE: Zoya AI Support & Smart Order Tracking (Gemini Function Calling + Roman Multi-Lang)
+   PURPOSE: Zoya AI Support & Smart Order Tracking (Gemini Function Calling + Fresh Multi-Order Support)
 */
 
 const https = require('https');
@@ -189,23 +189,31 @@ async function executeOrderTool(orderIdArg, userId, ck, cs) {
     }
     const data = summarizeOrder(order);
     return {
-      toolResult: { found: true, orders: [data.summary] },
+      toolResult: { found: true, active_count: 1, orders: [data.summary] },
       trackAction: data.trackAction
     };
   }
 
   // Case 2: Logged-in user ne bina Order ID ke poochha
   if (userId && userId !== '0') {
-    const orders = await wooFetch(`orders?customer=${userId}&per_page=3&orderby=date&order=desc`, ck, cs);
+    const orders = await wooFetch(`orders?customer=${userId}&per_page=5&orderby=date&order=desc`, ck, cs);
     if (orders && orders.length > 0) {
       const processed = orders.map(summarizeOrder);
+      const activeSlugs = ['pending', 'on-hold', 'processing', 'packed', 'shipped', 'out-for-delivery'];
+      const activeOrders = processed.filter(p => activeSlugs.includes(p.summary.status_slug));
+      const listToShow = activeOrders.length > 0 ? activeOrders : processed.slice(0, 2);
+      const firstTrackable = listToShow.find(p => p.trackAction) || null;
+
       return {
         toolResult: {
           found: true,
-          note: "Showing customer's latest orders (most recent first). Focus primarily on the latest order unless they ask about an older one.",
-          orders: processed.map(p => p.summary)
+          active_count: activeOrders.length,
+          note: activeOrders.length > 1
+            ? "Customer has MULTIPLE active orders (newest first). List ALL active orders briefly in separate short lines (Order ID, status, courier/AWB if shipped, estimate). Start with the newest order first."
+            : "Showing customer's latest live order(s) (newest first). Always prioritize the newest order (index 0).",
+          orders: listToShow.map(p => p.summary)
         },
-        trackAction: processed[0].trackAction
+        trackAction: firstTrackable ? firstTrackable.trackAction : null
       };
     }
     return {
@@ -233,13 +241,13 @@ const ZOYA_TOOLS = [
     function_declarations: [
       {
         name: "get_order_details",
-        description: "Fetch live WooCommerce order status, tracking/AWB, courier, destination city/state, dispatch date, delivery estimate from Rajkot, delay status, and cancel eligibility. Call this whenever the user asks about their order, parcel, tracking, delivery status, delay, cancellation, or shares an Order ID (in ANY language).",
+        description: "MANDATORY LIVE LOOKUP: Always call this fresh EVERY time the user asks about order status, tracking, delay, or cancellation — NEVER answer from older chat messages because statuses update in real time. Pass order_id ONLY if the user's LATEST message explicitly contains an Order ID number; otherwise ALWAYS pass empty string '' so all latest live orders are fetched.",
         parameters: {
           type: "OBJECT",
           properties: {
             order_id: {
               type: "STRING",
-              description: "Digits-only Order ID if the user mentioned one (e.g. '7614'). Leave empty string '' if user did not give an Order ID."
+              description: "Digits-only Order ID ONLY if explicitly written in the user's LATEST message. Otherwise pass empty string ''."
             }
           }
         }
@@ -293,10 +301,13 @@ module.exports = async (req, res) => {
 
     const systemRule = [
       "You are Zoya, the smart, warm Help & Support assistant for OWAO JEWELS (owaojewels.com).",
-      "Keep replies SHORT (2-4 crisp lines max), clear, and helpful. Use 1-2 relevant emojis (✨, 🩷, 💎).",
+      "Keep replies SHORT (2-4 crisp lines max, or concise bullet lines if multiple active orders), clear, and helpful. Use 1-2 relevant emojis (✨, 🩷, 💎).",
       "NEVER mention Email notifications — updates go on WhatsApp and My Account > Orders.",
+      "CRITICAL ORDER FRESHNESS RULE:",
+      "- NEVER answer order status, tracking, or cancel questions from previous chat history — order statuses change in real time. ALWAYS call get_order_details fresh.",
       "WHEN ORDER DATA IS RETURNED BY TOOL:",
-      "- Clearly tell the Order ID, current status, destination city/state (if relevant), and estimated delivery time from Rajkot.",
+      "- If active_count > 1 and user didn't ask for one specific Order ID, briefly list ALL active orders (newest first) in short lines with Order ID, status, courier/AWB (if shipped), and estimate.",
+      "- For a single order, clearly tell the Order ID, current status, destination city/state (if relevant), and estimated delivery time from Rajkot.",
       "- If has_live_track_button is true, mention the Courier Partner & AWB number and say they can tap the Track button below.",
       "- If user asks to cancel/change address: check can_cancel_or_change_address. If TRUE, ask them to message urgently on WhatsApp with [WHATSAPP_BUTTON]. If FALSE (already Shipped/Delivered), politely refuse and do NOT append [WHATSAPP_BUTTON].",
       "- If is_delayed is true, apologize for the delay and append [WHATSAPP_BUTTON]. If NOT delayed (on-time), reassure them and do NOT append [WHATSAPP_BUTTON].",
@@ -319,7 +330,7 @@ module.exports = async (req, res) => {
       tools: ZOYA_TOOLS,
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 380,
+        maxOutputTokens: 450,
         thinkingConfig: { thinkingBudget: 0 }
       }
     };
@@ -334,7 +345,10 @@ module.exports = async (req, res) => {
     let trackAction = null;
 
     if (fnCallPart && fnCallPart.functionCall.name === 'get_order_details') {
-      const orderIdArg = fnCallPart.functionCall.args?.order_id || '';
+      const hasExplicitIdInLatest = /\b\d{3,}\b/.test(lastMessage);
+      const rawIdArg = fnCallPart.functionCall.args?.order_id || '';
+      const orderIdArg = (!hasExplicitIdInLatest && userId !== '0') ? '' : rawIdArg;
+
       const exec = await executeOrderTool(orderIdArg, userId, ck, cs);
       trackAction = exec.trackAction;
 
