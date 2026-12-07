@@ -92,7 +92,6 @@ const getProductData = async (msg, ck, cs) => {
 // --- 5. SANITIZE CHAT HISTORY FOR GEMINI ---
 function buildCleanContents(rawContents) {
   if (!Array.isArray(rawContents)) return [];
-  // Last 10 messages rakho (fast + context preserved)
   let trimmed = rawContents.slice(-10).map(m => ({
     role: m.role === 'user' ? 'user' : 'model',
     parts: [{ text: String(m.parts?.[0]?.text || '') }]
@@ -154,7 +153,7 @@ module.exports = async (req, res) => {
       `LANGUAGE RULE: ${LANGUAGE_RULES[langKey]}`,
       "SPECIAL ACTION TAGS (Use exact tags at the end ONLY when applicable):",
       "- Append [WHATSAPP_BUTTON] whenever the knowledge asks for support/WhatsApp, or if you cannot solve the user's issue.",
-      "- Append [POLICY_LINK] whenever discussing Return Policy or Unboxing Video rules.",
+      "- Append [POLICY_LINK] whenever discussing Return Policy, Unboxing Video rules, or Privacy Policy.",
       "Do NOT repeat the answer in two languages. Give ONE crisp reply.",
       "\n[RELEVANT KNOWLEDGE]\n" + route.knowledgeText,
       userContext + orderInfo + productInfo
@@ -185,8 +184,14 @@ module.exports = async (req, res) => {
         resGoogle.on('end', () => {
           try {
             const json = JSON.parse(data);
-            const reply = json.candidates?.[0]?.content?.parts?.[0]?.text
+            let reply = json.candidates?.[0]?.content?.parts?.[0]?.text
               || "Sorry, abhi thoda technical issue aa raha hai. Please WhatsApp par message karein. [WHATSAPP_BUTTON]";
+
+            // Server-side guarantee: Policy button hamesha aaye
+            if (route.forcePolicyLink && !reply.includes('[POLICY_LINK]')) {
+              reply = reply.trim() + ' [POLICY_LINK]';
+            }
+
             res.status(200).json({ text: reply });
           } catch (e) {
             res.status(200).json({ text: "Connection error. Please try again. [WHATSAPP_BUTTON]" });
