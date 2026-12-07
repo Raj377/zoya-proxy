@@ -1,5 +1,5 @@
 /* FILE: api/knowledge.js
-   PURPOSE: 24 Micro-Parts Brain + 0ms Smart Section Router for Zoya
+   PURPOSE: 25 Micro-Parts Brain + 0ms Smart Section Router for Zoya
 */
 
 const MICRO_KNOWLEDGE = {
@@ -77,14 +77,14 @@ const MICRO_KNOWLEDGE = {
     text: `STONE QUALITY: Uses AAA+ Premium Stones for high shine and durability.`
   },
 
-  // --- RETURN & REFUND SECTION (7 Parts) ---
+  // --- RETURN, REFUND & POLICY SECTION (8 Parts) ---
   return_policy: {
-    keywords: ['return', 'wapas', 'vapas', 'damage', 'damaged', 'broken', 'toota', 'tuta', 'wrong item', 'galat product', 'galat saman', 'defective', 'policy'],
+    keywords: ['return', 'wapas', 'vapas', 'damage', 'damaged', 'broken', 'toota', 'tuta', 'wrong item', 'galat product', 'galat saman', 'defective', 'return policy'],
     text: `RETURN POLICY: Returns are ONLY accepted for damaged or wrong items. Must be returned via nearest India Post office in original packaging and condition. A clear 360-degree unboxing video is strictly mandatory. Always append [POLICY_LINK].`
   },
   unboxing_video: {
     keywords: ['unboxing', 'video', 'proof', '360', 'bina video', 'without video'],
-    text: `UNBOXING VIDEO RULE: A clear 360-degree unboxing video is strictly mandatory for all return, damage, or wrong-item claims. Without it, the request may not be accepted. Append [POLICY_LINK].`
+    text: `UNBOXING VIDEO RULE: A clear 360-degree unboxing video is strictly mandatory for all return, damage, or wrong-item claims. Without it, the request may not be accepted. Always append [POLICY_LINK].`
   },
   undelivered_address: {
     keywords: ['undelivered', 'return to origin', 'rto', 'wapas chala gaya', 'unavailable', 'ghar pe nahi', 'reship', 'redelivery', 'dobara bhejo'],
@@ -105,6 +105,10 @@ const MICRO_KNOWLEDGE = {
   return_support: {
     keywords: ['return help', 'refund help', 'support', 'agent', 'human', 'baat karni', 'call', 'whatsapp', 'help chahiye', 'customer care'],
     text: `SUPPORT CONTACT: Customer wants direct human/support help (Phone for Hindi: +91 8100 180 190, or WhatsApp chat). Always append [WHATSAPP_BUTTON].`
+  },
+  privacy_policy: {
+    keywords: ['privacy', 'privacy policy', 'full policy', 'policy kaha', 'policy link', 'terms', 'data safe', 'personal data'],
+    text: `PRIVACY & STORE POLICY: Customer data and payments are 100% safe and encrypted. Tell them they can read the complete policy using the button below and ALWAYS append [POLICY_LINK].`
   }
 };
 
@@ -152,16 +156,24 @@ function routeQuery(lastMessage, recentMessagesText = '') {
   const needsOrderLookup = hasOrderId || orderKeywords.some(k => msg.includes(k));
 
   const productKeywords = ['price', 'rate', 'cost', 'kitne ka', 'koto dam', 'buy', 'stock', 'available', 'ring', 'necklace', 'earring', 'tops', 'jhumka', 'bangle', 'chain', 'pendant', 'mangalsutra', 'bracelet', 'choker', 'anklet', 'payal'];
-  const isCareOrPolicyOnly = topKeys.length > 0 && topKeys.every(k =>
-    ['color_fading', 'care_instructions', 'warranty_guarantee', 'waterproof', 'skin_safe', 'material_plating', 'stone_quality', 'pay_cod', 'pay_issue', 'return_policy'].includes(k)
-  );
+  const nonProductSections = [
+    'color_fading', 'care_instructions', 'warranty_guarantee', 'waterproof',
+    'skin_safe', 'material_plating', 'stone_quality', 'pay_cod', 'pay_issue',
+    'return_policy', 'unboxing_video', 'privacy_policy', 'refund_timeline', 'refund_method'
+  ];
+  const isCareOrPolicyOnly = topKeys.length > 0 && topKeys.every(k => nonProductSections.includes(k));
   const needsProductLookup = !isCareOrPolicyOnly && productKeywords.some(k => msg.includes(k));
+
+  const forcePolicyLink = topKeys.some(k =>
+    ['privacy_policy', 'return_policy', 'unboxing_video'].includes(k)
+  );
 
   return {
     matchedKeys: topKeys,
     knowledgeText,
     needsOrderLookup,
-    needsProductLookup
+    needsProductLookup,
+    forcePolicyLink
   };
 }
 
