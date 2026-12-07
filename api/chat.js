@@ -1,166 +1,208 @@
 /* FILE: api/chat.js
-   PURPOSE: Zoya Backend (With Smart WhatsApp Handover)
+   PURPOSE: Fast Smart-Routed Zoya Backend (Roman-Script Multi-Language + 0ms Routing)
 */
 
 const https = require('https');
+const { routeQuery } = require('./knowledge');
 
 // --- 1. CONFIGURATION ---
 const SITE_URL = 'https://www.owaojewels.com';
-const MODEL_NAME = 'gemini-2.5-flash'; 
+const MODEL_NAME = 'gemini-2.5-flash';
 
-// --- 2. KNOWLEDGE BASE ---
-const KNOWLEDGE_BASE = `
-[RULES]
-- UNBOXING VIDEO: MANDATORY for returns. 360-degree clear video required.
-- COD: Unavailable. Online payment only.
-- RETURNS: Damaged/Wrong items only. Via India Post.
-- CANCELLATION: Impossible after dispatch.
+// --- 2. LANGUAGE INSTRUCTIONS (Strictly Roman ABCD Script) ---
+const LANGUAGE_RULES = {
+  auto: "Reply in English if the user writes in English, or Hinglish (Hindi in Roman A-Z letters) if the user writes in Hinglish/Hindi. Strictly use Roman (A-Z) script ONLY.",
+  en: "Reply ONLY in polite, clear English.",
+  hinglish: "Reply ONLY in natural Hinglish (Hindi written in Roman A-Z English letters, e.g., 'Aapka order 24-48 hours mein dispatch ho jayega'). NEVER use Devanagari script.",
+  banglish: "Reply ONLY in natural Bengali written in Roman A-Z English letters (Banglish, e.g., 'Apnar order 24-48 ghontar modhye dispatch hoye jabe'). NEVER use Bengali script.",
+  telugu: "Reply ONLY in natural Telugu written in Roman A-Z English letters (Tenglish). NEVER use Telugu script.",
+  gujarati: "Reply ONLY in natural Gujarati written in Roman A-Z English letters (Gujlish). NEVER use Gujarati script.",
+  marathi: "Reply ONLY in natural Marathi written in Roman A-Z English letters. NEVER use Devanagari script.",
+  tamil: "Reply ONLY in natural Tamil written in Roman A-Z English letters (Tanglish). NEVER use Tamil script.",
+  kannada: "Reply ONLY in natural Kannada written in Roman A-Z English letters (Kanglish). NEVER use Kannada script.",
+  malayalam: "Reply ONLY in natural Malayalam written in Roman A-Z English letters (Manglish). NEVER use Malayalam script.",
+  punjabi: "Reply ONLY in natural Punjabi written in Roman A-Z English letters. NEVER use Gurmukhi script."
+};
 
-[SHIPPING & CONTACT]
-- Dispatch: 24 to 48 Hours. Delivery: 6 to 15 Days.
-- Call: +91 8100 180 190 (Hindi). Chat: English/Hindi/Bengali.
-`;
-
-// --- 3. HELPER: WOOCOMMERCE FETCHER ---
+// --- 3. FAST WOOCOMMERCE FETCHER (With 4.5s Timeout) ---
 const wooFetch = (endpoint, ck, cs) => {
-    return new Promise((resolve) => {
-        if (!ck || !cs) { resolve(null); return; }
-        const auth = 'Basic ' + Buffer.from(ck + ':' + cs).toString('base64');
-        const req = https.request(`${SITE_URL}/wp-json/wc/v3/${endpoint}`, {
-            method: 'GET',
-            headers: { 'Authorization': auth, 'Content-Type': 'application/json' }
-        }, (res) => {
-            let data = '';
-            res.on('data', c => data += c);
-            res.on('end', () => {
-                try {
-                    if (res.statusCode === 200) {
-                        resolve(JSON.parse(data));
-                    } else {
-                        resolve(null);
-                    }
-                } catch (e) { resolve(null); }
-            });
-        });
-        req.on('error', () => resolve(null));
-        req.end();
+  return new Promise((resolve) => {
+    if (!ck || !cs) return resolve(null);
+    const auth = 'Basic ' + Buffer.from(ck + ':' + cs).toString('base64');
+    const req = https.request(`${SITE_URL}/wp-json/wc/v3/${endpoint}`, {
+      method: 'GET',
+      headers: { 'Authorization': auth, 'Content-Type': 'application/json' },
+      timeout: 4500
+    }, (res) => {
+      let data = '';
+      res.on('data', c => data += c);
+      res.on('end', () => {
+        try {
+          resolve(res.statusCode === 200 ? JSON.parse(data) : null);
+        } catch (e) { resolve(null); }
+      });
     });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+    req.end();
+  });
 };
 
-// --- 4. DATA FETCHING LOGIC ---
-
+// --- 4. GATED DATA FETCHERS ---
 const getOrderData = async (msg, userId, ck, cs) => {
-    const match = msg.match(/(?:order|#)?\s*(\d{4,})/i);
-    if (match) {
-        const order = await wooFetch(`orders/${match[1]}`, ck, cs);
-        if (order) return `\n[SYSTEM: Order #${order.id} is ${order.status}. Items: ${order.line_items.map(i=>i.name).join(', ')}]\n`;
-        return `\n[SYSTEM: Order #${match[1]} NOT FOUND.]\n`;
-    } 
-    if (userId && userId !== '0' && msg.toLowerCase().includes('order')) {
-        const orders = await wooFetch(`orders?customer=${userId}&per_page=1`, ck, cs);
-        if (orders && orders.length > 0) {
-            return `\n[SYSTEM: User's Latest Order #${orders[0].id} is ${orders[0].status}.]\n`;
-        }
+  const match = msg.match(/(?:order|#)?\s*\b(\d{4,})\b/i);
+  if (match) {
+    const order = await wooFetch(`orders/${match[1]}`, ck, cs);
+    if (order) {
+      const items = (order.line_items || []).map(i => i.name).join(', ');
+      return `\n[LIVE ORDER DATA: Order #${order.id} | Status: ${order.status} | Total: ₹${order.total} | Items: ${items}]\n`;
     }
-    return "";
-};
-
-const getCustomerData = async (userId, ck, cs) => {
-    if (!userId || userId === '0') return "";
-    const c = await wooFetch(`customers/${userId}`, ck, cs);
-    if (!c) return "";
-    const addr = c.billing ? `${c.billing.city}, ${c.billing.state}` : "Unknown";
-    return `\n[USER PROFILE: Name: ${c.first_name} ${c.last_name}, City: ${addr}]\n`;
+    return `\n[LIVE ORDER DATA: Order #${match[1]} NOT FOUND. Ask user to double-check the Order ID or contact WhatsApp support with [WHATSAPP_BUTTON].]\n`;
+  }
+  if (userId && userId !== '0') {
+    const orders = await wooFetch(`orders?customer=${userId}&per_page=2`, ck, cs);
+    if (orders && orders.length > 0) {
+      const list = orders.map(o => `#${o.id} (${o.status}, ₹${o.total})`).join('; ');
+      return `\n[LIVE USER ORDERS: ${list}]\n`;
+    }
+    return `\n[LIVE USER ORDERS: No recent orders found on this account.]\n`;
+  }
+  return `\n[LIVE ORDER DATA: User is not logged in and gave no Order ID. Politely ask for their Order ID (e.g. #13035).]\n`;
 };
 
 const getProductData = async (msg, ck, cs) => {
-    const keywords = ['price', 'cost', 'buy', 'stock', 'available', 'show', 'looking', 'size', 'color', 'ring', 'necklace', 'earring'];
-    const hasKeyword = keywords.some(k => msg.toLowerCase().includes(k));
-    if (!hasKeyword) return "";
+  const cleaned = msg
+    .replace(/(what is|how much|price of|rate of|kitne ka hai|kitne ka|show me|do you have|available hai|stock hai|koto dam|the|hai|ka|ki|ke)/gi, '')
+    .replace(/[^\w\s-]/g, '')
+    .trim();
+  if (cleaned.length < 3) return "";
 
-    const query = msg.replace(/(what is|how much|price of|show me|do you have|the)/gi, '').trim();
-    if (query.length < 3) return "";
+  const products = await wooFetch(`products?search=${encodeURIComponent(cleaned)}&per_page=3`, ck, cs);
+  if (!products || products.length === 0) return "";
 
-    const products = await wooFetch(`products?search=${encodeURIComponent(query)}&per_page=3`, ck, cs);
-    if (!products || products.length === 0) return "";
-
-    let info = "\n[PRODUCT RESULTS]:\n";
-    products.forEach(p => {
-        const stock = p.stock_status === 'instock' ? "In Stock" : "Out of Stock";
-        const price = p.sale_price ? `₹${p.sale_price} (Sale!)` : `₹${p.regular_price}`;
-        info += `- ${p.name}: ${price}, ${stock}.\n`;
-    });
-    return info;
+  let info = "\n[LIVE STORE PRODUCTS]:\n";
+  products.forEach(p => {
+    const stock = p.stock_status === 'instock' ? "In Stock" : "Out of Stock";
+    const price = p.sale_price ? `₹${p.sale_price} (MRP ₹${p.regular_price})` : `₹${p.regular_price || p.price}`;
+    info += `- ${p.name}: ${price} (${stock})\n`;
+  });
+  return info;
 };
 
-// --- 5. MAIN HANDLER ---
+// --- 5. SANITIZE CHAT HISTORY FOR GEMINI ---
+function buildCleanContents(rawContents) {
+  if (!Array.isArray(rawContents)) return [];
+  // Last 10 messages rakho (fast + context preserved)
+  let trimmed = rawContents.slice(-10).map(m => ({
+    role: m.role === 'user' ? 'user' : 'model',
+    parts: [{ text: String(m.parts?.[0]?.text || '') }]
+  })).filter(m => m.parts[0].text.trim().length > 0);
+
+  // Gemini ko pehla turn 'user' chahiye
+  while (trimmed.length > 0 && trimmed[0].role !== 'user') {
+    trimmed.shift();
+  }
+  return trimmed;
+}
+
+// --- 6. MAIN HANDLER ---
 module.exports = async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*'); 
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-    if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method === 'OPTIONS') return res.status(200).end();
 
-    try {
-        const API_KEY = process.env.GEMINI_API_KEY;
-        const ck = process.env.WOO_CONSUMER_KEY;
-        const cs = process.env.WOO_CONSUMER_SECRET;
+  try {
+    const API_KEY = process.env.GEMINI_API_KEY;
+    const ck = process.env.WOO_CONSUMER_KEY;
+    const cs = process.env.WOO_CONSUMER_SECRET;
 
-        if (!API_KEY) return res.status(200).json({ text: "Error: API Key Missing." });
+    if (!API_KEY) return res.status(200).json({ text: "Error: API Key Missing." });
 
-        let bodyData = req.body;
-        if (typeof bodyData === 'string') { try { bodyData = JSON.parse(bodyData); } catch (e) {} }
-        
-        const contents = bodyData?.contents;
-        const userId = bodyData?.userId;
-        
-        if (!contents?.length) return res.status(200).json({ text: "Zoya is ready." });
+    let bodyData = req.body;
+    if (typeof bodyData === 'string') {
+      try { bodyData = JSON.parse(bodyData); } catch (e) {}
+    }
 
-        const lastMessage = contents[contents.length - 1].parts[0].text;
+    const cleanContents = buildCleanContents(bodyData?.contents);
+    if (!cleanContents.length) return res.status(200).json({ text: "Zoya is ready." });
 
-        const [orderInfo, userInfo, productInfo] = await Promise.all([
-            getOrderData(lastMessage, userId, ck, cs),
-            getCustomerData(userId, ck, cs),
-            getProductData(lastMessage, ck, cs)
-        ]);
+    const userId = String(bodyData?.userId || '0');
+    const userName = (bodyData?.userName || '').trim();
+    const langKey = LANGUAGE_RULES[bodyData?.language] ? bodyData.language : 'auto';
 
-        const fullContext = orderInfo + userInfo + productInfo;
+    const lastMessage = cleanContents[cleanContents.length - 1].parts[0].text;
+    const prevContext = cleanContents.slice(-3, -1).map(m => m.parts[0].text).join(' ');
 
-        let systemRule = "You are Zoya, the AI manager of Owao Jewels. " +
-                         "Use the SYSTEM data provided to answer. " +
-                         "Keep answers SHORT (max 3 sentences) and warm. " +
-                         "ALWAYS use 1-2 Emojis (✨, 🩷, 💎). " +
-                         KNOWLEDGE_BASE + fullContext;
+    // 0ms Smart Routing
+    const route = routeQuery(lastMessage, prevContext);
 
-        // --- NEW HANDOVER LOGIC ---
-        systemRule += " \nCRITICAL INSTRUCTION: If you CANNOT answer the user's question, or if you feel the user needs human help, simply apologize and then append exactly this code at the very end: [WHATSAPP_BUTTON]";
+    // Sirf zaroorat par WooCommerce call (Parallel)
+    const [orderInfo, productInfo] = await Promise.all([
+      route.needsOrderLookup ? getOrderData(lastMessage, userId, ck, cs) : Promise.resolve(""),
+      route.needsProductLookup ? getProductData(lastMessage, ck, cs) : Promise.resolve("")
+    ]);
 
-        // Language Logic
-        const lang = bodyData.language || 'en-US';
-        if (lang === 'hi-IN') {
-            systemRule += " \nOUTPUT FORMAT: 1. Hindi (Devanagari). 2. Double Newline. 3. English Script in parentheses (). 4. If needed, [WHATSAPP_BUTTON].";
-        } else if (lang === 'bn-BD') {
-            systemRule += " \nOUTPUT FORMAT: 1. Bengali (Bangla). 2. Double Newline. 3. English Script in parentheses (). 4. If needed, [WHATSAPP_BUTTON].";
-        } else {
-            systemRule += " \nOUTPUT FORMAT: Polite English. If needed, [WHATSAPP_BUTTON].";
+    const userContext = userName ? `\n[CUSTOMER NAME: ${userName}]\n` : "";
+
+    const systemRule = [
+      "You are Zoya, the friendly, smart AI assistant for OWAO JEWELS (owaojewels.com, India-only imitation jewelry store).",
+      "Answer strictly using the KNOWLEDGE and LIVE DATA below. Never invent policies, discounts, or prices.",
+      "Keep replies SHORT (2-4 crisp lines max), warm, and direct. Use 1-2 relevant emojis (✨, 🩷, 💎).",
+      "NEVER mention Email notifications — updates are via WhatsApp and My Account > Orders.",
+      `LANGUAGE RULE: ${LANGUAGE_RULES[langKey]}`,
+      "SPECIAL ACTION TAGS (Use exact tags at the end ONLY when applicable):",
+      "- Append [WHATSAPP_BUTTON] whenever the knowledge asks for support/WhatsApp, or if you cannot solve the user's issue.",
+      "- Append [POLICY_LINK] whenever discussing Return Policy or Unboxing Video rules.",
+      "Do NOT repeat the answer in two languages. Give ONE crisp reply.",
+      "\n[RELEVANT KNOWLEDGE]\n" + route.knowledgeText,
+      userContext + orderInfo + productInfo
+    ].join('\n');
+
+    const payload = JSON.stringify({
+      contents: cleanContents,
+      system_instruction: { parts: [{ text: systemRule }] },
+      generationConfig: {
+        temperature: 0.35,
+        maxOutputTokens: 350,
+        thinkingConfig: { thinkingBudget: 0 }
+      }
+    });
+
+    const reqGoogle = https.request(
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${API_KEY}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload)
         }
-
-        const reqGoogle = https.request(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${API_KEY}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }
-        }, (resGoogle) => {
-            let data = '';
-            resGoogle.on('data', c => data += c);
-            resGoogle.on('end', () => {
-                try {
-                    const json = JSON.parse(data);
-                    let reply = json.candidates?.[0]?.content?.parts?.[0]?.text || "Error.";
-                    res.status(200).json({ text: reply });
-                } catch (e) { res.status(200).json({ text: "Connection error." }); }
-            });
+      },
+      (resGoogle) => {
+        let data = '';
+        resGoogle.on('data', c => data += c);
+        resGoogle.on('end', () => {
+          try {
+            const json = JSON.parse(data);
+            const reply = json.candidates?.[0]?.content?.parts?.[0]?.text
+              || "Sorry, abhi thoda technical issue aa raha hai. Please WhatsApp par message karein. [WHATSAPP_BUTTON]";
+            res.status(200).json({ text: reply });
+          } catch (e) {
+            res.status(200).json({ text: "Connection error. Please try again. [WHATSAPP_BUTTON]" });
+          }
         });
+      }
+    );
 
-        reqGoogle.write(JSON.stringify({ contents, system_instruction: { parts: { text: systemRule } } }));
-        reqGoogle.end();
+    reqGoogle.on('error', () => {
+      res.status(200).json({ text: "Network issue aa raha hai, please thodi der mein try karein." });
+    });
 
-    } catch (e) { res.status(200).json({ text: "Server Offline." }); }
+    reqGoogle.write(payload);
+    reqGoogle.end();
+
+  } catch (e) {
+    res.status(200).json({ text: "Server Offline." });
+  }
 };
