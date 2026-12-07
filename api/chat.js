@@ -11,7 +11,7 @@ const MODEL_NAME = 'gemini-2.5-flash';
 
 // --- 2. LANGUAGE INSTRUCTIONS (Strictly Roman ABCD Script) ---
 const LANGUAGE_RULES = {
-  auto: "Reply in English if the user writes in English, or Hinglish (Hindi in Roman A-Z letters) if the user writes in Hinglish/Hindi. Strictly use Roman (A-Z) script ONLY.",
+  auto: "Automatically detect the language of the user's latest message (English, Hinglish, Banglish/Bengali, Gujarati, Marathi, Telugu, Tamil, Kannada, Malayalam, Punjabi, etc.) and reply in THAT SAME language using strictly Roman (A-Z) English letters ONLY. NEVER use native scripts like Devanagari or Bengali.",
   en: "Reply ONLY in polite, clear English.",
   hinglish: "Reply ONLY in natural Hinglish (Hindi written in Roman A-Z English letters, e.g., 'Aapka order 24-48 hours mein dispatch ho jayega'). NEVER use Devanagari script.",
   banglish: "Reply ONLY in natural Bengali written in Roman A-Z English letters (Banglish, e.g., 'Apnar order 24-48 ghontar modhye dispatch hoye jabe'). NEVER use Bengali script.",
